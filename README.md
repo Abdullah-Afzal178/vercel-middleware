@@ -2,15 +2,15 @@
 
 ## Overview
 
-Official Next.js middleware from [IPGeolocation.io](https://ipgeolocation.io). It resolves the visitor's IP address at the Vercel edge, applies your country and security rules before the request reaches your application, and passes the geolocation data on as request headers.
+Official Next.js middleware from [IPGeolocation.io](https://ipgeolocation.io). It resolves the visitor's IP address, applies your country and security rules before the request reaches your application, and passes the geolocation data on as request headers.
 
 [![npm version](https://img.shields.io/npm/v/ipgeolocation-vercel-middleware)](https://www.npmjs.com/package/ipgeolocation-vercel-middleware)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/ipgeolocation/vercel-middleware/blob/main/LICENSE)
 [![Next.js](https://img.shields.io/badge/Next.js-13%20to%2016-black)](https://nextjs.org)
 
-Next.js middleware runs on the Vercel edge network before a request is routed to a page, a Route Handler or an API route. That is the right place to decide whether a visitor should be served at all, and the right place to work out where they are so the rest of your application does not have to.
+Next.js middleware runs before a request is routed to a page, a Route Handler or an API route: on the Edge runtime by default in Next.js 13 to 15, and on the Node.js runtime in Next.js 16, where the file is `proxy.ts`. That is the right place to decide whether a visitor should be served at all, and the right place to work out where they are so the rest of your application does not have to.
 
-This package handles both jobs. Set an API key, and every request that matches your matcher carries headers such as `x-ipgeo-country`, `x-ipgeo-city` and `x-ipgeo-timezone`. Switch on a rule, and traffic from a blocked country, a VPN, a Tor exit node or an IP with a high threat score is stopped at the edge.
+This package handles both jobs. Set an API key, and every request that matches your matcher carries headers such as `x-ipgeo-country`, `x-ipgeo-city` and `x-ipgeo-timezone`. Switch on a rule, and traffic from a blocked country, a VPN, a Tor exit node or an IP with a high threat score is stopped before it reaches your pages.
 
 ### What you can do with it
 
@@ -28,7 +28,7 @@ This package handles both jobs. Set an API key, and every request that matches y
 | Cloud provider detection | Block AWS, GCP, Azure and other hosting ranges |
 | Threat score | Block at or above a score you choose, from 0 to 100 |
 | Geolocation headers | Country, city, region, coordinates, time zone, currency, ASN and company as request headers |
-| Edge caching | One API call per IP per cache window, per edge isolate |
+| In-memory caching | One API call per IP per cache window, per runtime instance |
 | Circuit breaker | Lookups pause during an API incident instead of adding latency to every request |
 | Fail open or fail closed | Choose availability or enforcement when a lookup cannot complete |
 
@@ -46,7 +46,7 @@ Repeat visitors within the cache window add no network latency and cost no credi
 ## Requirements
 
 - Next.js 13 or later, including Next.js 16 with `proxy.ts`
-- Node.js 18 or later for local development
+- Node.js 18 or later for local development, or Node.js 20.9 or later with Next.js 16
 - An [IPGeolocation.io API key](https://app.ipgeolocation.io/signup)
 
 ### Which plan do you need
@@ -370,7 +370,7 @@ Each of these needs the security module, which requires a paid plan and raises a
 | `IPGEO_TIMEOUT_MS` | number | `3000` | API timeout per attempt |
 | `IPGEO_RETRIES` | number | `1` | Retries for a timeout, a network error or a 5xx response, 0 to 3 |
 | `IPGEO_CACHE_TTL_MS` | number | `60000` | Cache lifetime. `0` disables caching |
-| `IPGEO_CACHE_MAX_ENTRIES` | number | `1000` | Largest number of cached addresses per edge isolate |
+| `IPGEO_CACHE_MAX_ENTRIES` | number | `1000` | Largest number of cached addresses per runtime instance |
 | `IPGEO_CIRCUIT_FAILURE_THRESHOLD` | number | `5` | Consecutive failures before lookups pause. `0` disables the breaker |
 | `IPGEO_CIRCUIT_COOLDOWN_MS` | number | `30000` | How long the pause lasts |
 | `IPGEO_FIELDS` | CSV | empty | Restrict the API response to these fields to shrink the payload |
@@ -515,11 +515,11 @@ If you run your own reverse proxy in front of the application, set `IPGEO_TRUSTE
 
 ## Performance and cost
 
-**Caching.** Responses are cached in memory per IP and per module set for `IPGEO_CACHE_TTL_MS`, with a default of 60 seconds. The cache lives inside one edge isolate, so it is shared by the requests that isolate serves and is not shared across regions. A larger window cuts credit use, at the cost of reacting more slowly when an address changes reputation.
+**Caching.** Responses are cached in memory per IP and per module set for `IPGEO_CACHE_TTL_MS`, with a default of 60 seconds. The cache lives inside one runtime instance (an edge isolate with `middleware.ts` on the Edge runtime, a Node.js instance with `proxy.ts`), so it is shared by the requests that instance serves and is not shared across instances or regions. A larger window cuts credit use, at the cost of reacting more slowly when an address changes reputation.
 
 **Coalescing.** Concurrent lookups for the same address share a single request, so a burst of traffic from one IP does not turn into a burst of API calls.
 
-**Cache size.** The cache is bounded by `IPGEO_CACHE_MAX_ENTRIES`. Expired entries are dropped first, then the coldest keys, so a long-lived isolate cannot grow without limit.
+**Cache size.** The cache is bounded by `IPGEO_CACHE_MAX_ENTRIES`. Expired entries are dropped first, then the coldest keys, so a long-lived instance cannot grow without limit.
 
 **Retries.** A timeout, a network error or a 5xx response is retried once by default with a short delay. Client errors such as 401, 403, 423 and 429 are never retried, because retrying them cannot help.
 
